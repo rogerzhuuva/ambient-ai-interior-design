@@ -90,7 +90,7 @@ test('分享链接：压进去再解出来是同一个项目，样板压缩后�
   const obj = {v: 1, name: '测试', devices: SAMPLE.devices, quote_extra: SAMPLE.quote_extra, ov: {}};
   const s = await C.pack(obj);
   assert.match(s, /^z\.[A-Za-z0-9_-]+$/); assert.ok(s.length < 30000, '长度 ' + s.length);
-  assert.deepEqual(await C.unpack(s), obj);
+  assert.deepEqual(C.sanitize(await C.unpack(s)), C.sanitize(obj));
   for (const bad of ['z.AAAA', 'z.' + s.slice(40), 'j.e30x']) await assert.rejects(async () => C.sanitize(await C.unpack(bad)));
 });
 
@@ -98,4 +98,42 @@ test('光的规则：正午离窗越远补得越多，天黑以后色温变低�
   const noon = C.levels(12), eve = C.levels(20), night = C.levels(22.9);
   assert.ok(noon.lv.win <= noon.lv.mid && noon.lv.mid <= noon.lv.deep, JSON.stringify(noon.lv));
   assert.ok(eve.K < noon.K); for (const k in night.lv) if (k !== 'low') assert.ok(night.lv[k] <= 0.12, k + ' ' + night.lv[k]); // low 是夜里的低位引路灯，本来就亮着
+});
+
+test('户型：房间表解析、填错的报错、换了户型之后按新房间校验和提醒', () => {
+  const r = C.parseRooms('名称,左,下,右,上\n客厅, 0, 0, 4.2, 5.1\n书房,4.2,0,7,3,北向房间');
+  assert.deepEqual(r.errors, []); assert.deepEqual(r.plan.rooms, [['客厅', '客厅', 0, 0, 4.2, 5.1, 'mid'], ['书房', '书房', 4.2, 0, 7, 3, 'north']]);
+  assert.deepEqual(C.planBox(r.plan), [0, 0, 7, 5.1]);
+  const e = s => C.parseRooms(s).errors.join('\n');
+  assert.match(e('客厅,0,0,4'), /要填四个数/); assert.match(e('客厅,4,0,0,5'), /"右"要大于"左"/); assert.match(e('a,0,0,1,1\na,0,0,1,1'), /重复/);
+  assert.match(e('客厅,0,0,4200,5100'), /单位应该是米/); assert.match(e(''), /房间表是空的/);
+  const t = C.tableToProject(C.parseTable(`${HEAD},横坐标,纵坐标\n灯,书房,灯光,接入,5,1\n灯2,书房,灯光,接入,1,1\n灯3,主卧,灯光,接入,1,1`), r.plan);
+  assert.match(t.errors.join(), /第 4 行：房间"主卧"不认识。可填：客厅、书房/);
+  const ok = C.tableToProject(C.parseTable(`${HEAD},横坐标,纵坐标\n灯,书房,灯光,接入,5,1\n灯2,书房,灯光,接入,1,1`), r.plan);
+  assert.deepEqual(ok.errors, []); assert.match(ok.warnings.join(), /1 台设备的坐标不在它所属的房间里（导-2）/);
+  const s = C.sanitize(ok.project); assert.equal(s.plan.rooms.length, 2); assert.equal(s.devices.length, 2);
+  assert.deepEqual(C.sanitize(C.tableToProject(C.parseTable(C.projectToCsv(s)), s.plan).project), s);
+  for (const bad of [{rooms: []}, {rooms: [['a', 'a', 0, 0, 0, 1]]}, {rooms: [['a', 'a', 0, 0, '1', 1]]}, {rooms: 'x'}]) assert.throws(() => C.sanitizePlan(bad));
+});
+
+test('文件解码：表格软件存成 GBK 的文件和 UTF-8 的文件都能读对', () => {
+  const gbk = fs.readFileSync(path.join(__dirname, 'fixtures/gbk.csv'));
+  assert.throws(() => new TextDecoder('utf-8', {fatal: true}).decode(gbk)); // 确认这份样例真的不是 UTF-8
+  const r = table(C.decodeBytes(gbk)); assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.project.devices.map(d => [d.name, d.room, d.ai]), [['客厅主灯', 'living', 'manual'], ['玄关感应', 'entry', 'ai']]);
+  assert.equal(C.decodeBytes(Buffer.from('名称,房间', 'utf8')), '名称,房间');
+});
+
+test('折扣和税点：先折扣再计税；乱填的百分比被夹在 0 到 100', () => {
+  assert.deepEqual(C.quoteFinal(100000, {disc: 10, tax: 6}), {sub: 100000, discPct: 10, disc: 10000, taxPct: 6, tax: 5400, due: 95400});
+  assert.equal(C.quoteFinal(1000).due, 1000); assert.equal(C.quoteFinal(1000, {disc: 150, tax: -5}).due, 0); assert.equal(C.quoteFinal(1000, {disc: 'x'}).due, 1000);
+});
+
+test('报价导出：带项目名、每组小计、合计、折扣和应付', () => {
+  const rows = C.aggregateQuote(SAMPLE), csv = C.quoteToCsv('甲 "项目"', rows, {disc: 10}), lines = C.parseTable(csv);
+  assert.equal(lines[0][0], '甲 "项目" 分项报价');
+  const subs = lines.filter(l => / 小计（计入的）$/.test(l[0])); assert.equal(subs.length, new Set(rows.map(r => r.group)).size);
+  assert.equal(subs.reduce((s, l) => s + +l[6], 0), 202270);
+  const get = k => lines.find(l => l[0] === k); assert.equal(+get('计入合计')[6], 202270); assert.equal(+get('折扣 10%')[6], -20227); assert.equal(+get('应付')[6], 182043);
+  assert.equal(C.parseTable(C.quoteToCsv('x', rows)).some(l => l[0] === '应付'), false);
 });

@@ -62,7 +62,7 @@ const pct = v => Math.round(v / .3 * 100) + '%';
 const yuan = n => '¥' + Math.round(n).toLocaleString('zh-CN');
 const COLS = ['编号', '名称', '房间', '类别', '智能级别', '横坐标', '纵坐标', '终点横坐标', '终点纵坐标', '光带', '怎么藏', '预留', '备注', '报价分组', '报价分项', '数量', '单位', '单价', '分期', '计入'];
 const inv = o => Object.fromEntries(Object.entries(o).flatMap(([k, v]) => [[k, k], [Array.isArray(v) ? v[0] : v, k]]));
-const ROOM_IN = inv(ROOM_NAME), CAT_IN = inv(CATS), AI_IN = inv(AI), BAND_IN = inv(BANDS);
+const CAT_IN = inv(CATS), AI_IN = inv(AI), BAND_IN = inv(BANDS);
 const PH_IN = {'1': 1, '2': 2, '3': 3, '一期': 1, '二期': 2, '三期': 3};
 const str = (v, n = 300) => String(v ?? '').trim().slice(0, n);
 const num = v => { const s = String(v ?? '').trim(); if (s === '') return null; const n = Number(s.replace(/[,，¥￥]/g, '')); return Number.isFinite(n) ? n : NaN; };
@@ -84,8 +84,48 @@ function parseTable(text) {
   return rows.filter(r => r.some(c => c.trim() !== ''));
 }
 
+/* ---- 户型：样板自带一份（含墙、门窗、家具）；导入时可以用一张房间表换掉（只有房间矩形） ---- */
+const ROOM_BAND = {living: 'mid', dining: 'deep', entry: 'deepest', balcony: 'win', master: 'mid', kids: 'mid', flex: 'north', kitchen: 'north', masterbath: 'bath', bath: 'bath'};
+const DEFAULT_PLAN = {rooms: ROOMS.map(r => [...r, ROOM_BAND[r[0]]]), walls: WALLS, furn: FURN, south: true};
+const planOf = p => (p && p.plan) || DEFAULT_PLAN;
+function roomIndex(plan) {
+  const name = {}, into = {}, box = {};
+  plan.rooms.forEach(([id, n, x0, y0, x1, y1]) => { name[id] = n; into[id] = id; into[n] = id; box[id] = [x0, y0, x1, y1]; });
+  return {name, into, box};
+}
+const planBox = plan => plan.rooms.reduce((b, r) => [Math.min(b[0], r[2]), Math.min(b[1], r[3]), Math.max(b[2], r[4]), Math.max(b[3], r[5])], [Infinity, Infinity, -Infinity, -Infinity]);
+// 房间表：每行 名称, 左, 下, 右, 上（米，西南角为原点），第六列可选填光带
+function parseRooms(text) {
+  const errors = [], rooms = [], seen = new Set();
+  parseTable(text).forEach((r, i) => {
+    const n = str(r[0], 20), ln = i + 1; if (i === 0 && /名称|房间/.test(n)) return;
+    const v = r.slice(1, 5).map(num), band = str(r[5]) ? BAND_IN[str(r[5])] : 'mid';
+    if (!n) return errors.push(`房间表第 ${ln} 行：没有房间名称。`);
+    if (seen.has(n)) return errors.push(`房间表第 ${ln} 行：房间"${n}"重复了。`); seen.add(n);
+    if (v.length < 4 || v.some(x => x === null || Number.isNaN(x))) return errors.push(`房间表第 ${ln} 行：名称后面要填四个数，依次是左、下、右、上（米）。`);
+    if (v[2] <= v[0] || v[3] <= v[1]) return errors.push(`房间表第 ${ln} 行："右"要大于"左"，"上"要大于"下"。`);
+    if (v.some(x => Math.abs(x) > 500)) return errors.push(`房间表第 ${ln} 行：坐标超过 500 米，单位应该是米。`);
+    if (!band || FACTOR[band] === undefined) return errors.push(`房间表第 ${ln} 行：光带"${str(r[5])}"不认识。可填：窗带、中带、深带、最深带、北向房间、卫生间，或留空。`);
+    rooms.push([n, n, ...v, band]);
+  });
+  if (rooms.length > 60) errors.push('房间表超过 60 个房间。');
+  if (!rooms.length && !errors.length) errors.push('房间表是空的。');
+  return {plan: {rooms, walls: [], furn: []}, errors};
+}
+function sanitizePlan(pl) {
+  if (!pl || !Array.isArray(pl.rooms) || !pl.rooms.length || pl.rooms.length > 60) throw new Error('户型不合法');
+  const ids = new Set(), rooms = pl.rooms.map(r => {
+    if (!Array.isArray(r)) throw new Error('户型不合法');
+    const id = str(r[0], 20), v = r.slice(2, 6);
+    if (!id || ids.has(id) || v.length < 4 || v.some(x => typeof x !== 'number' || !Number.isFinite(x) || Math.abs(x) > 500) || v[2] <= v[0] || v[3] <= v[1]) throw new Error('户型不合法');
+    ids.add(id); return [id, str(r[1], 20) || id, ...v, FACTOR[r[6]] !== undefined ? r[6] : 'mid'];
+  });
+  return {rooms, walls: [], furn: []};
+}
+
 /* ---- 表格 → 项目。返回 {project, errors, warnings}；有 errors 就不导入 ---- */
-function tableToProject(rows) {
+function tableToProject(rows, plan = DEFAULT_PLAN) {
+  const R = roomIndex(plan), outside = [];
   const errors = [], warnings = [], devices = [], quote_extra = [], seen = new Set();
   if (!rows.length) return {errors: ['表格是空的。'], warnings};
   const head = rows[0].map(h => h.trim()), col = Object.fromEntries(COLS.map(c => [c, head.indexOf(c)]));
@@ -105,8 +145,8 @@ function tableToProject(rows) {
       quote = {group: g('报价分组') || '未分组', item: g('报价分项'), qty: qty ?? 1, unit: g('单位') || '项', unit_price: price ?? 0, phase: phase || 1, included: incS !== '否'};
     }
     if (!g('名称')) { if (quote) quote_extra.push(Object.assign(quote, {note: g('备注')})); else bad('没有名称，也没有报价分项，不知道这一行是什么。'); return; }
-    const room = ROOM_IN[g('房间')], category = CAT_IN[g('类别')], ai = AI_IN[g('智能级别')], band = g('光带') ? BAND_IN[g('光带')] : null;
-    if (!room) bad(`房间"${g('房间')}"不认识。可填：${Object.values(ROOM_NAME).join('、')}。`);
+    const room = R.into[g('房间')], category = CAT_IN[g('类别')], ai = AI_IN[g('智能级别')], band = g('光带') ? BAND_IN[g('光带')] : null;
+    if (!room) bad(`房间"${g('房间')}"不认识。可填：${Object.values(R.name).join('、')}。`);
     if (!category) bad(`类别"${g('类别')}"不认识。可填：${Object.values(CATS).map(c => c[0]).join('、')}。`);
     if (!ai) bad(`智能级别"${g('智能级别')}"不认识。可填：${Object.values(AI).join('、')}。`);
     if (g('光带') && !band) bad(`光带"${g('光带')}"不认识。可填：${Object.values(BANDS).join('、')}，或留空。`);
@@ -118,22 +158,25 @@ function tableToProject(rows) {
     if ((x2 === null) !== (y2 === null)) bad('终点的两个坐标要么都填，要么都不填。');
     if (x2 !== null && x === null) bad('填了终点坐标，就要填起点坐标。');
     if (x === null) noPos++;
+    else if (room && !Number.isNaN(x) && !Number.isNaN(y)) { const [x0, y0, x1, y1] = R.box[room], out = (a, b) => a < x0 - .05 || a > x1 + .05 || b < y0 - .05 || b > y1 + .05;
+      if (out(x, y) || (x2 !== null && !Number.isNaN(x2) && out(x2, y2))) outside.push(id); }
     const d = {id, name: g('名称'), room, category, shape: x2 !== null ? 'line' : 'point', x, y, ai, band, hide: g('怎么藏'), reserve: g('预留'), note: g('备注'), quote};
     if (x2 !== null) { d.x2 = x2; d.y2 = y2; }
     devices.push(d);
   });
   if (!devices.length && !errors.length) errors.push('表里没有一行设备。');
   if (noPos) warnings.push(`${noPos} 台设备没有填坐标：它们会出现在统筹表和报价里，但不会画在平面上。`);
+  if (outside.length) warnings.push(`${outside.length} 台设备的坐标不在它所属的房间里（${outside.slice(0, 5).join('、')}${outside.length > 5 ? ' 等' : ''}）：照样导入了，请核对坐标或房间。`);
   if (auto) warnings.push(`${auto} 台设备没有编号，已自动编为 导-1 起。`);
-  return {project: {devices, quote_extra}, errors, warnings};
+  return {project: plan === DEFAULT_PLAN ? {devices, quote_extra} : {devices, quote_extra, plan}, errors, warnings};
 }
 
 /* ---- 项目 → 表格 ---- */
 function projectToCsv(p) {
   const q = s => { s = String(s ?? ''); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const qc = t => t ? [t.group, t.item, t.qty, t.unit, t.unit_price, t.phase, t.included === false ? '否' : '是'] : ['', '', '', '', '', '', ''];
-  const lines = [COLS];
-  p.devices.forEach(d => lines.push([d.id, d.name, ROOM_NAME[d.room], CATS[d.category][0], AI[d.ai], d.x ?? '', d.y ?? '', d.x2 ?? '', d.y2 ?? '', d.band ? BANDS[d.band] : '', d.hide, d.reserve, d.note, ...qc(d.quote)]));
+  const lines = [COLS], R = roomIndex(planOf(p));
+  p.devices.forEach(d => lines.push([d.id, d.name, R.name[d.room], CATS[d.category][0], AI[d.ai], d.x ?? '', d.y ?? '', d.x2 ?? '', d.y2 ?? '', d.band ? BANDS[d.band] : '', d.hide, d.reserve, d.note, ...qc(d.quote)]));
   (p.quote_extra || []).forEach(t => lines.push(['', '', '', '', '', '', '', '', '', '', '', '', t.note || '', ...qc(t)]));
   return '\ufeff' + lines.map(l => l.map(q).join(',')).join('\r\n');
 }
@@ -144,8 +187,9 @@ function sanitize(p) {
     unit_price: Math.max(0, +t.unit_price || 0), phase: [1, 2, 3].includes(+t.phase) ? +t.phase : 1, included: t.included !== false, note: str(t.note)} : null;
   const fin = v => (typeof v === 'number' && Number.isFinite(v)) ? v : null, ids = new Set(), devices = [];
   if (!p || !Array.isArray(p.devices) || p.devices.length > 3000) throw new Error('不是一个项目');
+  const plan = p.plan ? sanitizePlan(p.plan) : null, R = roomIndex(plan || DEFAULT_PLAN);
   p.devices.forEach(d => {
-    if (!d || !ROOM_NAME[d.room] || !CATS[d.category] || !AI[d.ai]) return;
+    if (!d || typeof d.room !== 'string' || !R.name[d.room] || !CATS[d.category] || !AI[d.ai]) return;
     const id = str(d.id, 40); if (!id || ids.has(id)) return; ids.add(id);
     const o = {id, name: str(d.name, 120), room: d.room, category: d.category, ai: d.ai, band: BANDS[d.band] ? d.band : null, x: fin(d.x), y: fin(d.y),
       hide: str(d.hide), reserve: str(d.reserve), note: str(d.note), quote: okQ(d.quote)};
@@ -154,7 +198,8 @@ function sanitize(p) {
     devices.push(o);
   });
   if (!devices.length) throw new Error('项目里没有设备');
-  return {devices, quote_extra: (Array.isArray(p.quote_extra) ? p.quote_extra : []).slice(0, 500).map(okQ).filter(t => t && t.item)};
+  const out = {devices, quote_extra: (Array.isArray(p.quote_extra) ? p.quote_extra : []).slice(0, 500).map(okQ).filter(t => t && t.item)};
+  if (plan) out.plan = plan; return out;
 }
 
 /* ---- 压缩进链接 ---- */
@@ -162,7 +207,7 @@ const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s +=
 const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 const pipe = async (u8, ts) => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(ts)).arrayBuffer());
 async function pack(obj) {
-  const raw = new TextEncoder().encode(JSON.stringify(obj));
+  const raw = new TextEncoder().encode(JSON.stringify(obj, (k, v) => (v === '' || v === null) ? undefined : v)); // 空字段不进链接，解出来后由核对函数补回
   return globalThis.CompressionStream ? 'z.' + b64(await pipe(raw, new CompressionStream('deflate-raw'))) : 'j.' + b64(raw);
 }
 async function unpack(s) {
@@ -182,4 +227,24 @@ function aggregateQuote(project, ov = {}) {
 }
 const quoteTotal = (rows, f = r => r.inc) => rows.filter(f).reduce((s, r) => s + r.qty * r.price, 0);
 
-if (typeof module !== 'undefined') module.exports = {ROOMS, ROOM_NAME, CATS, AI, BANDS, COLS, levels, parseTable, tableToProject, projectToCsv, sanitize, aggregateQuote, quoteTotal, pack, unpack};
+/* ---- 整单的折扣和税点：先折扣，再对折后金额计税 ---- */
+function quoteFinal(sub, adj = {}) {
+  const pct = v => Math.min(100, Math.max(0, +v || 0)), disc = Math.round(sub * pct(adj.disc) / 100), tax = Math.round((sub - disc) * pct(adj.tax) / 100);
+  return {sub, discPct: pct(adj.disc), disc, taxPct: pct(adj.tax), tax, due: sub - disc + tax};
+}
+/* ---- 报价导出成表格：带项目名、分组小计、合计 ---- */
+function quoteToCsv(name, rows, adj = {}) {
+  const q = s => { s = String(s ?? ''); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }, L = [[name + ' 分项报价'], ['分组', '分项', '分期', '数量', '单位', '单价', '小计', '计入']];
+  [...new Set(rows.map(r => r.group))].forEach(g => { const rs = rows.filter(r => r.group === g);
+    rs.forEach(r => L.push([r.group, r.item, r.phase, r.qty, r.unit, r.price, r.qty * r.price, r.inc ? '是' : '否']));
+    L.push([g + ' 小计（计入的）', '', '', '', '', '', quoteTotal(rs), '']); });
+  const f = quoteFinal(quoteTotal(rows), adj);
+  L.push([], ['计入合计', '', '', '', '', '', f.sub]);
+  if (f.disc) L.push([`折扣 ${f.discPct}%`, '', '', '', '', '', -f.disc]); if (f.tax) L.push([`税 ${f.taxPct}%`, '', '', '', '', '', f.tax]);
+  if (f.disc || f.tax) L.push(['应付', '', '', '', '', '', f.due]);
+  return '\ufeff' + L.map(l => l.map(q).join(',')).join('\r\n');
+}
+/* ---- 文件字节 → 文本。表格软件在中文系统上常把 CSV 存成 GBK：先按 UTF-8 严格解，解不了再按 GB18030 ---- */
+function decodeBytes(buf) { try { return new TextDecoder('utf-8', {fatal: true}).decode(buf); } catch (e) { return new TextDecoder('gb18030').decode(buf); } }
+
+if (typeof module !== 'undefined') module.exports = {quoteFinal, quoteToCsv, decodeBytes, DEFAULT_PLAN, planOf, roomIndex, planBox, parseRooms, sanitizePlan, FACTOR, ROOMS, ROOM_NAME, CATS, AI, BANDS, COLS, levels, parseTable, tableToProject, projectToCsv, sanitize, aggregateQuote, quoteTotal, pack, unpack};

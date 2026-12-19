@@ -37,3 +37,18 @@ jobs:
           git add -A
           git commit -q -m "发布 ${GITHUB_SHA::7}"
           git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" gh-pages
+  smoke:
+    # 发布之后看一眼公网首页：等 Pages 换上新版，确认页面和数据都取得到、版本号是这次的
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 检查公网首页
+        run: |
+          url="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}"
+          want="原型 $(node -p "require('./package.json').version") "
+          for i in $(seq 1 20); do
+            if curl -fsS "$url/" | grep -q "$want" && curl -fsS -o /dev/null "$url/core.js" && curl -fsS -o /dev/null "$url/data/devices.json"; then echo "公网首页正常：$url"; exit 0; fi
+            sleep 15
+          done
+          echo "等了 5 分钟，公网首页还不是这一版或取不到"; exit 1

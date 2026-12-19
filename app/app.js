@@ -3,6 +3,12 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&
 const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
 let DATA = {devices: [], quote_extra: []}, timer = null;
+// 浏览器存储被关掉（隐私模式、被策略禁用）时退到内存里，页面照常用，只是关掉就没了
+const safeStore = get => { const mem = new Map(); let s = null; try { s = get(); s.setItem('__t', '1'); s.removeItem('__t'); } catch (e) { s = null; }
+  return {real: !!s, getItem: k => { try { return s ? s.getItem(k) : (mem.has(k) ? mem.get(k) : null); } catch (e) { return null; } },
+    setItem: (k, v) => { if (s) s.setItem(k, v); else mem.set(k, v); }, removeItem: k => { try { s ? s.removeItem(k) : mem.delete(k); } catch (e) {} }}; };
+const LS = safeStore(() => localStorage), SS = safeStore(() => sessionStorage);
+const readOv = () => { try { const o = JSON.parse(LS.getItem(QKEY) || '{}'); return (o && typeof o === 'object') ? o : {}; } catch (e) { return {}; } };
 const view = $('#view');
 
 /* ---- 作品（给客户看的展示页） ---- */
@@ -58,36 +64,40 @@ function showcase() {
 }
 
 /* ---- 平面与设备 ---- */
-const S = 62, px = x => (x + .5) * S, py = y => (9.5 - y) * S;
+let S = 62, OX = .5, OY = 9.5, PW = 11, PH = 11.6;
+const px = x => (x + OX) * S, py = y => (OY - y) * S, RN = id => roomIndex(planOf(DATA)).name[id] || '';
+// 样板户型用原来的画幅；换了户型就按房间的范围自动适配
+function fitPlan(P) { if (P.south) { S = 62; OX = .5; OY = 9.5; PW = 11; PH = 11.6; return; }
+  const b = planBox(P), w = b[2] - b[0], h = b[3] - b[1]; S = 682 / (w + 1); OX = .5 - b[0]; OY = b[3] + .5; PW = w + 1; PH = h + 1; }
 function planSvg(on, t, sel) {
-  const {lv, K} = levels(t), col = kToRgb(K), E = levels(t).E;
-  let g = `<rect x="0" y="0" width="${11 * S}" height="${11.6 * S}" fill="#fbfaf7"/>`;
-  ROOMS.forEach(([id, n, x0, y0, x1, y1]) => {
-    const band = {living: 'mid', dining: 'deep', entry: 'deepest', balcony: 'win', master: 'mid', kids: 'mid', flex: 'north', kitchen: 'north', masterbath: 'bath', bath: 'bath'}[id];
+  const {lv, K} = levels(t), col = kToRgb(K), E = levels(t).E, P = planOf(DATA); fitPlan(P);
+  let g = `<rect x="0" y="0" width="${PW * S}" height="${PH * S}" fill="#fbfaf7"/>`;
+  P.rooms.forEach(([id, n, x0, y0, x1, y1, band]) => {
     const day = Math.min(1, E * (FACTOR[band] ?? .3) * 1.4 + (lv[band] ?? 0) * 2.2);
     g += `<rect x="${px(x0)}" y="${py(y1)}" width="${(x1 - x0) * S}" height="${(y1 - y0) * S}" fill="${col}" opacity="${(.05 + day * .5).toFixed(3)}"/>`;
   });
-  FURN.forEach(([x0, y0, x1, y1]) => g += `<rect x="${px(x0)}" y="${py(y1)}" width="${(x1 - x0) * S}" height="${(y1 - y0) * S}" fill="none" stroke="#cfc8bb" stroke-width="1"/>`);
-  WALLS.forEach(([ax, c, a, b, ops, th]) => {
+  P.furn.forEach(([x0, y0, x1, y1]) => g += `<rect x="${px(x0)}" y="${py(y1)}" width="${(x1 - x0) * S}" height="${(y1 - y0) * S}" fill="none" stroke="#cfc8bb" stroke-width="1"/>`);
+  if (!P.walls.length) P.rooms.forEach(([id, n, x0, y0, x1, y1]) => g += `<rect x="${px(x0)}" y="${py(y1)}" width="${(x1 - x0) * S}" height="${(y1 - y0) * S}" fill="none" stroke="#1c1a17" stroke-width="${Math.max(2, .1 * S)}"/>`);
+  P.walls.forEach(([ax, c, a, b, ops, th]) => {
     let u = a; const segs = [];
     [...ops].sort((p, q) => p[0] - q[0]).forEach(([o0, o1, w]) => { segs.push([u, o0, 0]); if (w) segs.push([o0, o1, 1]); u = o1; }); segs.push([u, b, 0]);
     segs.forEach(([s, e, w]) => { if (e - s < .01) return;
       const [x1, y1, x2, y2] = ax === 'x' ? [px(s), py(c), px(e), py(c)] : [px(c), py(s), px(c), py(e)];
       g += w ? `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#8fb3c7" stroke-width="3"/>` : `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#1c1a17" stroke-width="${th * S}" stroke-linecap="butt"/>`; });
   });
-  ROOMS.forEach(([id, n, x0, y0, x1, y1]) => g += `<text x="${px((x0 + x1) / 2)}" y="${py((y0 + y1) / 2) + 4}" text-anchor="middle" font-size="11" letter-spacing="3" fill="#8b857b">${n}</text>`);
+  P.rooms.forEach(([id, n, x0, y0, x1, y1]) => g += `<text x="${px((x0 + x1) / 2)}" y="${py((y0 + y1) / 2) + 4}" text-anchor="middle" font-size="11" letter-spacing="3" fill="#8b857b">${esc(n)}</text>`);
   DATA.devices.filter(d => on[d.category] && d.x != null).forEach(d => {
     const c = CATS[d.category][1], isSel = sel === d.id, lit = d.band && lv[d.band] !== undefined ? Math.min(1, lv[d.band] / .3) : null;
     if (d.shape === 'line') {
       const stroke = d.category === 'light' && lit !== null ? col : c, op = d.category === 'light' && lit !== null ? (.18 + .82 * lit).toFixed(2) : 1;
-      g += `<line class="dev" data-id="${esc(d.id)}" x1="${px(d.x)}" y1="${py(d.y)}" x2="${px(d.x2)}" y2="${py(d.y2)}" stroke="${stroke}" stroke-opacity="${op}" stroke-width="${isSel ? 7 : 4.5}" stroke-linecap="round" style="cursor:pointer"><title>${esc(d.id + ' ' + d.name)}</title></line>`;
+      g += `<line class="dev" tabindex="0" role="button" data-id="${esc(d.id)}" x1="${px(d.x)}" y1="${py(d.y)}" x2="${px(d.x2)}" y2="${py(d.y2)}" stroke="${stroke}" stroke-opacity="${op}" stroke-width="${isSel ? 7 : 4.5}" stroke-linecap="round" style="cursor:pointer"><title>${esc(d.id + ' ' + d.name)}</title></line>`;
       if (d.category === 'light') g += `<line x1="${px(d.x)}" y1="${py(d.y)}" x2="${px(d.x2)}" y2="${py(d.y2)}" stroke="#1c1a17" stroke-width="1" stroke-opacity=".35" pointer-events="none"/>`;
     } else {
-      g += `<circle class="dev" data-id="${esc(d.id)}" cx="${px(d.x)}" cy="${py(d.y)}" r="${isSel ? 8 : 5.5}" fill="${d.ai === 'manual' ? '#fbfaf7' : c}" fill-opacity="${d.ai === 'interface' ? .45 : 1}" stroke="${c}" stroke-width="1.5" style="cursor:pointer"><title>${esc(d.id + ' ' + d.name)}</title></circle>`;
+      g += `<circle class="dev" tabindex="0" role="button" data-id="${esc(d.id)}" cx="${px(d.x)}" cy="${py(d.y)}" r="${isSel ? 8 : 5.5}" fill="${d.ai === 'manual' ? '#fbfaf7' : c}" fill-opacity="${d.ai === 'interface' ? .45 : 1}" stroke="${c}" stroke-width="1.5" style="cursor:pointer"><title>${esc(d.id + ' ' + d.name)}</title></circle>`;
     }
   });
-  g += `<text x="${px(5.1)}" y="${py(-1.95)}" text-anchor="middle" font-size="10" letter-spacing="4" fill="#8b857b">南</text>`;
-  return `<svg viewBox="0 0 ${11 * S} ${11.6 * S}" role="img" aria-label="户型平面与设备点位">${g}</svg>`;
+  if (P.south) g += `<text x="${px(5.1)}" y="${py(-1.95)}" text-anchor="middle" font-size="10" letter-spacing="4" fill="#8b857b">南</text>`;
+  return `<svg viewBox="0 0 ${PW * S} ${PH * S}" role="img" aria-label="户型平面与设备点位">${g}</svg>`;
 }
 function plan() {
   const on = Object.fromEntries(Object.keys(CATS).map(k => [k, true])); let t = 12, sel = null;
@@ -101,14 +111,15 @@ function plan() {
   const info = () => {
     const d = DATA.devices.find(x => x.id === sel);
     $('#info').innerHTML = d ? `<span class="tag ${d.ai === 'ai' ? 'ai' : ''}">${AI[d.ai]}</span><span class="tag">${CATS[d.category][0]}</span>
-      <h3 style="margin-top:14px">${esc(d.name)}</h3><p class="mut" style="margin:0;font-size:13px">${esc(d.id)} · ${ROOM_NAME[d.room] || ''}${d.band ? ' · ' + BANDS[d.band] : ''}</p>
+      <h3 style="margin-top:14px">${esc(d.name)}</h3><p class="mut" style="margin:0;font-size:13px">${esc(d.id)} · ${esc(RN(d.room))}${d.band ? ' · ' + BANDS[d.band] : ''}</p>
       <dl><dt>怎么藏</dt><dd>${esc(d.hide) || '—'}</dd><dt>预留</dt><dd>${esc(d.reserve) || '—'}</dd><dt>智能级别</dt><dd>${AI[d.ai]}：${AI_NOTE[d.ai]}</dd>${d.note ? `<dt>备注</dt><dd>${esc(d.note)}</dd>` : ''}
       ${d.quote ? `<dt>报价分项</dt><dd>${esc(d.quote.group)} · ${esc(d.quote.item)}</dd>` : ''}</dl>`
       : `<h4>说明</h4><p class="mut" style="font-size:14px">在平面上点一个设备。</p><p class="mut" style="font-size:13px">蓝色细线是窗。带颜色的粗线是环境光灯带，亮度和色温跟着左边的时间走。</p>`;
   };
   const draw = () => {
     $('#plan').innerHTML = planSvg(on, t, sel); $('#ptl').textContent = hhmm(t) + ' ' + weather(t); $('#ptn').textContent = note(t);
-    $$('.dev', $('#plan')).forEach(el => el.onclick = () => { sel = el.dataset.id; draw(); info(); });
+    $$('.dev', $('#plan')).forEach(el => { const pick = () => { sel = el.dataset.id; draw(); info(); const again = $$('.dev', $('#plan')).find(x => x.dataset.id === sel); if (again) again.focus(); };
+      el.onclick = pick; el.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } }; });
   };
   $$('.side input[type=checkbox]').forEach(c => c.onchange = () => { on[c.dataset.k] = c.checked; draw(); });
   $('#pt').oninput = e => { t = +e.target.value; draw(); };
@@ -127,11 +138,11 @@ function devices(q) {
   const draw = () => {
     $('#fc').innerHTML = `<button class="pill ${cat ? '' : 'on'}" data-c="">全部</button>` + Object.entries(CATS).map(([k, [n]]) => `<button class="pill ${cat === k ? 'on' : ''}" data-c="${k}">${n}</button>`).join('');
     $('#fa').innerHTML = `<button class="pill ${ai ? '' : 'on'}" data-a="">全部级别</button>` + Object.entries(AI).map(([k, n]) => `<button class="pill ${ai === k ? 'on' : ''}" data-a="${k}">${n}</button>`).join('');
-    const rows = DATA.devices.filter(d => (!cat || d.category === cat) && (!ai || d.ai === ai) && (!kw || (d.id + d.name + ROOM_NAME[d.room] + d.hide + d.reserve).includes(kw)));
+    const rows = DATA.devices.filter(d => (!cat || d.category === cat) && (!ai || d.ai === ai) && (!kw || (d.id + d.name + RN(d.room) + d.hide + d.reserve).includes(kw)));
     let h = `<table><thead><tr><th>编号</th><th>名称</th><th>房间</th><th>怎么藏</th><th>预留</th><th>级别</th></tr></thead><tbody>`, last = '';
     rows.sort((a, b) => Object.keys(CATS).indexOf(a.category) - Object.keys(CATS).indexOf(b.category)).forEach(d => {
       if (d.category !== last) { last = d.category; h += `<tr class="grp"><td colspan="6">${CATS[d.category][0]}</td></tr>`; }
-      h += `<tr><td class="mut" style="white-space:nowrap">${esc(d.id)}</td><td>${esc(d.name)}</td><td style="white-space:nowrap">${ROOM_NAME[d.room] || ''}</td><td>${esc(d.hide)}</td><td>${esc(d.reserve)}</td><td><span class="tag ${d.ai === 'ai' ? 'ai' : ''}">${AI[d.ai]}</span></td></tr>`; });
+      h += `<tr><td class="mut" style="white-space:nowrap">${esc(d.id)}</td><td>${esc(d.name)}</td><td style="white-space:nowrap">${esc(RN(d.room))}</td><td>${esc(d.hide)}</td><td>${esc(d.reserve)}</td><td><span class="tag ${d.ai === 'ai' ? 'ai' : ''}">${AI[d.ai]}</span></td></tr>`; });
     $('#tb').innerHTML = h + `</tbody></table><p class="mut" style="margin-top:18px;font-size:13px">共 ${rows.length} 项</p>`;
     $$('#fc .pill').forEach(b => b.onclick = () => { cat = b.dataset.c; draw(); });
     $$('#fa .pill').forEach(b => b.onclick = () => { ai = b.dataset.a; draw(); });
@@ -141,14 +152,15 @@ function devices(q) {
 
 /* ---- 报价 ---- */
 const QKEY = 'qiguang-quote-v1';
-function quoteRows() { return aggregateQuote(DATA, SHARED_OV || JSON.parse(localStorage.getItem(QKEY) || '{}')); }
+function quoteRows() { return aggregateQuote(DATA, SHARED_OV || readOv()); }
 function quote() {
   let rows = quoteRows(), phases = {1: true, 2: true, 3: true}; const ro = MODE === 'shared', dis = ro ? 'disabled' : '';
-  const save = () => ro || localStorage.setItem(QKEY, JSON.stringify(Object.fromEntries(rows.map(r => [r.key, {qty: r.qty, price: r.price, inc: r.inc}]))));
+  let adj = Object.assign({disc: 0, tax: 0}, (SHARED_OV || readOv()).__adj);
+  const save = () => ro || LS.setItem(QKEY, JSON.stringify(Object.assign(Object.fromEntries(rows.map(r => [r.key, {qty: r.qty, price: r.price, inc: r.inc}])), {__adj: adj})));
   view.innerHTML = `<div class="wrap page"><p class="eyebrow">报价</p><h2>分项报价</h2>
     <p class="mut" style="max-width:44em">${ro ? '分项来自设备统筹表。点分期可以看每一期各做什么。' : '分项来自设备统筹表，数量和单价都可以直接改，改动保存在这台电脑的浏览器里。勾选决定某一项计不计入合计；分期决定这一期做什么。'}</p>
     ${MODE === 'sample' ? '<p class="warn">默认单价是估算，未核实。事实核对没有查到可靠的价格来源，这些数只用来搭结构和看量级；正式报价请填入集成商和供应商的分项报价。家电和暖通主机默认不计入。</p>' : ''}
-    <div class="sum" id="sum"></div>
+    <div class="sum" id="sum"></div><div class="adj" id="adj"></div>
     <div class="filters"><span class="mut" style="font-size:12px;letter-spacing:.2em;margin-right:6px">分期</span>
       ${[1, 2, 3].map(p => `<button class="pill on" data-p="${p}">${['', '一期 随水电装修', '二期 入住时', '三期 可后装'][p]}</button>`).join('')}
       <span style="margin-left:auto"></span><button class="pill" id="csv">导出 CSV</button><button class="pill" id="prt">打印</button>${ro ? '' : '<button class="pill" id="rst">恢复默认</button>'}</div>
@@ -156,6 +168,10 @@ function quote() {
   const draw = () => {
     const act = r => r.inc && phases[r.phase], tot = f => rows.filter(f).reduce((s, r) => s + r.qty * r.price, 0);
     $('#sum').innerHTML = `<div><small>计入合计</small><b>${yuan(tot(act))}</b></div>` + [1, 2, 3].map(p => `<div><small>${['', '一期', '二期', '三期'][p]}</small><b>${yuan(tot(r => r.inc && r.phase === p))}</b></div>`).join('') + `<div><small>未计入</small><b>${yuan(tot(r => !r.inc))}</b></div>`;
+    const f = quoteFinal(tot(act), adj), all3 = phases[1] && phases[2] && phases[3];
+    $('#adj').innerHTML = (ro && !f.disc && !f.tax) ? '' : `<label>折扣 <input type="number" min="0" max="100" step="1" data-a="disc" value="${f.discPct}" ${dis}> %</label><label>税点 <input type="number" min="0" max="100" step="1" data-a="tax" value="${f.taxPct}" ${dis}> %</label>
+      <span class="due">${f.disc ? `折扣 −${yuan(f.disc)}　` : ''}${f.tax ? `税 +${yuan(f.tax)}　` : ''}${f.disc || f.tax ? `<b>应付 ${yuan(f.due)}</b>${all3 ? '' : '（只算了选中的分期）'}` : '<span class="mut">填了折扣或税点，这里显示应付金额</span>'}</span>`;
+    $$('#adj input').forEach(n => n.onchange = () => { adj[n.dataset.a] = Math.min(100, Math.max(0, +n.value || 0)); save(); draw(); });
     const groups = [...new Set(rows.map(r => r.group))];
     let h = `<table><thead><tr><th style="width:34px"></th><th>分项</th><th>分期</th><th class="num">数量</th><th>单位</th><th class="num">单价</th><th class="num">小计</th></tr></thead><tbody>`;
     groups.forEach(gp => { const rs = rows.filter(r => r.group === gp && phases[r.phase]); if (!rs.length) return;
@@ -168,13 +184,9 @@ function quote() {
     $$('#qt input[type=number]').forEach(n => n.onchange = () => { const v = Math.max(0, +n.value || 0); rows[+n.dataset.i][n.dataset.f] = v; save(); draw(); });
   };
   $$('.filters .pill[data-p]').forEach(b => b.onclick = () => { phases[b.dataset.p] = !phases[b.dataset.p]; b.classList.toggle('on'); draw(); });
-  if (!ro) $('#rst').onclick = () => { localStorage.removeItem(QKEY); rows = quoteRows(); draw(); };
+  if (!ro) $('#rst').onclick = () => { LS.removeItem(QKEY); rows = quoteRows(); adj = {disc: 0, tax: 0}; draw(); };
   $('#prt').onclick = () => window.print();
-  $('#csv').onclick = () => {
-    const q = s => '"' + String(s).replace(/"/g, '""') + '"';
-    const csv = '\ufeff' + [['分组', '分项', '分期', '数量', '单位', '单价', '小计', '计入'].join(','), ...rows.map(r => [q(r.group), q(r.item), r.phase, r.qty, q(r.unit), r.price, r.qty * r.price, r.inc ? '是' : '否'].join(','))].join('\n');
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], {type: 'text/csv'})); a.download = `${PNAME}-分项报价.csv`; a.click();
-  };
+  $('#csv').onclick = () => { const el = document.createElement('a'); el.href = URL.createObjectURL(new Blob([quoteToCsv(PNAME, rows, adj)], {type: 'text/csv'})); el.download = `${PNAME}-分项报价.csv`; el.click(); };
   draw();
 }
 
@@ -183,6 +195,6 @@ function route() {
   if (timer) { clearInterval(timer); timer = null; }
   const [path, qs] = location.hash.replace(/^#\/?/, '').split('?'), q = new URLSearchParams(qs || '');
   $$('.nav nav a').forEach(a => a.classList.toggle('on', a.dataset.r === path));
-  const pages = {'': MODE === 'sample' ? showcase : plan, plan, devices, quote, project: MODE === 'shared' ? plan : project};
+  const pages = {'': MODE === 'sample' ? showcase : plan, plan, devices, quote: NO_QUOTE ? plan : quote, project: MODE === 'shared' ? plan : project};
   (pages[path] || pages[''])(q); window.scrollTo(0, 0);
 }
