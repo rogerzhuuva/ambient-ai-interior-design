@@ -290,7 +290,7 @@ def main():
         fps = int(argv[1]) if len(argv) > 1 else 12
         reset(); sc = bpy.context.scene
         files = sorted(f for f in os.listdir(os.path.join(HERE, 'frames')) if f.endswith('.png'))
-        se = sc.sequence_editor_create(); coll = getattr(se, 'strips', None) or se.sequences
+        se = sc.sequence_editor_create(); coll = se.strips if hasattr(se, 'strips') else se.sequences
         st = coll.new_image('f', os.path.join(HERE, 'frames', files[0]), 1, 1)
         for f in files[1:]: st.elements.append(f)
         st.frame_final_duration = len(files)
