@@ -1,0 +1,12 @@
+{
+  "name": "qiguang-studio",
+  "private": true,
+  "version": "0.2.0",
+  "description": "栖光 Studio 原型：智能室内设计的设备统筹、点位、报价和分享",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "check": "node --check app/core.js && node --check app/app.js && node --check app/project.js",
+    "start": "python3 -m http.server 8765 --directory app"
+  },
+  "engines": { "node": ">=20" }
+}
