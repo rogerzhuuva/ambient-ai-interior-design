@@ -56,7 +56,7 @@ function note(t) {
   if (t < 9) return '早晨，天光从东面进来，深处的灯先补上一点。';
   return '白天，离窗越远补得越多；窗边的灯是关的。人感觉到的是采光好，不是灯很聪明。';
 }
-const kToRgb = K => { const x = Math.min(1, Math.max(0, (K - 2200) / 2800)); return `rgb(255,${Math.round(170 + 70 * x)},${Math.round(90 + 150 * x)})`; };
+const kToRgb = K => { const x = Math.min(1, Math.max(0, (K - 2200) / 2800)); return `rgb(255,${Math.round(170 + 70 * x)},${Math.round(90 + 135 * x)})`; };
 const pct = v => Math.round(v / .3 * 100) + '%';
 const yuan = n => '¥' + Math.round(n).toLocaleString('zh-CN');
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
