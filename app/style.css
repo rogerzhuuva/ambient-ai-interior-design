@@ -82,3 +82,6 @@ td input[type=number]:focus{outline:none;border-color:var(--ink)}
 .off td{color:#b3aca0}.off td input{color:#b3aca0}
 @media(max-width:980px){.two,.three{grid-template-columns:1fr;gap:40px}.tool{grid-template-columns:1fr}.info{position:static}.nav{padding:14px 20px}.nav nav a{margin-left:16px;letter-spacing:.04em}.wrap{padding:0 20px}.hero .cap{left:20px;right:20px;flex-direction:column;align-items:flex-start}.bars{grid-template-columns:repeat(2,1fr)}section.blk{padding:72px 0}}
 @media print{.nav,.foot,.filters,.btn,.hero{display:none}body{background:#fff}}
+
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+@media(max-width:700px){.scroll table{min-width:640px}.search{width:100%;margin-left:0}.nav{flex-wrap:wrap;gap:8px}.sum b{font-size:24px}}

@@ -180,10 +180,13 @@ function devices(q) {
   let cat = q.get('c') || '', ai = '', kw = '';
   view.innerHTML = `<div class="wrap page"><p class="eyebrow">设备统筹</p><h2>全屋设备，一张表</h2>
     <p class="mut" style="max-width:44em">每一项写明放在哪、怎么藏、要预留什么，以及它的智能级别。接入：由自动化管理。留接口：现在不自动，线和位置已留。不智能：故意保持普通设备。</p>
-    <div class="filters" id="fc"></div><div class="filters" id="fa" style="margin-top:0"></div><div id="tb"></div></div>`;
+    <div class="filters" id="fc"></div><div class="filters" style="margin-top:0"><span id="fa" style="display:contents"></span><input class="search" id="kw" placeholder="搜索名称、房间、编号"></div><div id="tb" class="scroll"></div></div>`;
+  // 搜索框只建一次：重画时不动它，中文输入法拼到一半不会被打断
+  $('#kw').oninput = e => { if (e.isComposing) return; kw = e.target.value.trim(); draw(); };
+  $('#kw').addEventListener('compositionend', e => { kw = e.target.value.trim(); draw(); });
   const draw = () => {
     $('#fc').innerHTML = `<button class="pill ${cat ? '' : 'on'}" data-c="">全部</button>` + Object.entries(CATS).map(([k, [n]]) => `<button class="pill ${cat === k ? 'on' : ''}" data-c="${k}">${n}</button>`).join('');
-    $('#fa').innerHTML = `<button class="pill ${ai ? '' : 'on'}" data-a="">全部级别</button>` + Object.entries(AI).map(([k, n]) => `<button class="pill ${ai === k ? 'on' : ''}" data-a="${k}">${n}</button>`).join('') + `<input class="search" id="kw" placeholder="搜索名称、房间、编号" value="${esc(kw)}">`;
+    $('#fa').innerHTML = `<button class="pill ${ai ? '' : 'on'}" data-a="">全部级别</button>` + Object.entries(AI).map(([k, n]) => `<button class="pill ${ai === k ? 'on' : ''}" data-a="${k}">${n}</button>`).join('');
     const rows = DATA.devices.filter(d => (!cat || d.category === cat) && (!ai || d.ai === ai) && (!kw || (d.id + d.name + ROOM_NAME[d.room] + d.hide + d.reserve).includes(kw)));
     let h = `<table><thead><tr><th>编号</th><th>名称</th><th>房间</th><th>怎么藏</th><th>预留</th><th>级别</th></tr></thead><tbody>`, last = '';
     rows.sort((a, b) => Object.keys(CATS).indexOf(a.category) - Object.keys(CATS).indexOf(b.category)).forEach(d => {
@@ -192,7 +195,6 @@ function devices(q) {
     $('#tb').innerHTML = h + `</tbody></table><p class="mut" style="margin-top:18px;font-size:13px">共 ${rows.length} 项</p>`;
     $$('#fc .pill').forEach(b => b.onclick = () => { cat = b.dataset.c; draw(); });
     $$('#fa .pill').forEach(b => b.onclick = () => { ai = b.dataset.a; draw(); });
-    $('#kw').oninput = e => { kw = e.target.value.trim(); draw(); const k = $('#kw'); k.focus(); k.setSelectionRange(kw.length, kw.length); };
   };
   draw();
 }
@@ -217,7 +219,7 @@ function quote() {
     <div class="filters"><span class="mut" style="font-size:12px;letter-spacing:.2em;margin-right:6px">分期</span>
       ${[1, 2, 3].map(p => `<button class="pill on" data-p="${p}">${['', '一期 随水电装修', '二期 入住时', '三期 可后装'][p]}</button>`).join('')}
       <span style="margin-left:auto"></span><button class="pill" id="csv">导出 CSV</button><button class="pill" id="prt">打印</button><button class="pill" id="rst">恢复默认</button></div>
-    <div id="qt"></div></div>`;
+    <div id="qt" class="scroll"></div></div>`;
   const draw = () => {
     const act = r => r.inc && phases[r.phase], tot = f => rows.filter(f).reduce((s, r) => s + r.qty * r.price, 0);
     $('#sum').innerHTML = `<div><small>计入合计</small><b>${yuan(tot(act))}</b></div>` + [1, 2, 3].map(p => `<div><small>${['', '一期', '二期', '三期'][p]}</small><b>${yuan(tot(r => r.inc && r.phase === p))}</b></div>`).join('') + `<div><small>未计入</small><b>${yuan(tot(r => !r.inc))}</b></div>`;
