@@ -1,0 +1,4 @@
+demo/frames/
+demo/*.log
+*.blend1
+.DS_Store
