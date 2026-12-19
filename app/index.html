@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<a class="skip" href="#/" onclick="var v=document.getElementById('view');v.focus();v.scrollIntoView();return false">跳到正文</a>
 <header class="nav">
   <a class="brand" href="#/">栖光 <span>Studio</span></a>
   <nav>
@@ -23,10 +24,10 @@
     <a href="#/project" data-r="project">项目</a>
   </nav>
 </header>
-<main id="view"></main>
+<main id="view" tabindex="-1"></main>
 <footer class="foot">
-  <p>假设户型，约 110 平方米三室两厅两卫。画面是示意，不是照度计算；数值多为经验值，价格是估算、未核实。涉及电气、燃气、防水、荷载的内容须由持证人员确认。</p>
-  <p class="mut">栖光 Studio 原型 0.3.0 · 智能室内设计工具</p>
+  <p id="fnote"></p>
+  <p class="mut">栖光 Studio 原型 0.4.0 · 智能室内设计工具 · <a class="u" href="https://github.com/rogerzhuuva/ambient-ai-interior-design/blob/main/CHANGELOG.md">更新记录</a></p>
 </footer>
 <script src="core.js"></script>
 <script src="app.js"></script>
