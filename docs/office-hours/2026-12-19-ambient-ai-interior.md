@@ -31,6 +31,11 @@
 - 把"AI 自然融入室内"理解为 AI 隐形地融进空间，而不是"AI 加自然主题"。
 - 以 100–120 ㎡ 城市住宅为默认对象。
 
+## 沉淀
+
+- 写进 RnDStack 0.12.0，提交 08d9a92，已推送到 GitHub main：新技能 assumption-ledger、delegate-verify 的 parallel-options.md、flow“成果不是代码时”、连招 options。
+- 本机没有登录 gh，没有走合并请求和线上 CI；同一套检查脚本在本机跑过，全部通过。
+
 ## 未决问题
 
 - [ ] 选哪一套方案（推荐 A 天光）
